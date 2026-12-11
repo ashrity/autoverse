@@ -59,14 +59,12 @@ database, builds the site with Vite and deploys `frontend/dist` to GitHub Pages.
 autoverse/
 ├── .github/workflows/deploy.yml   # build + deploy to GitHub Pages
 ├── scripts/build_data.py          # downloads EPA data -> static JSON database
-├── frontend/
-│   ├── public/data/               # generated database (not committed)
-│   └── src/
-│       ├── App.jsx                # routing between home / make / car pages
-│       ├── components/            # Header, SearchBox, Home, MakeView, CarView,
-│       │                          # MediaPanel, ModelViewer, ImageGallery, StatsPanel
-│       └── lib/                   # data loading + search, media lookups,
-│                                  # dimensions, formatters, hash router
-└── backend/                       # legacy FastAPI proxy (CarQuery + Unsplash);
-                                   # not used by the deployed site
+└── frontend/
+    ├── public/data/               # generated database (not committed)
+    └── src/
+        ├── App.jsx                # routing between home / make / car pages
+        ├── components/            # Header, SearchBox, Home, MakeView, CarView,
+        │                          # MediaPanel, ModelViewer, ImageGallery, StatsPanel
+        └── lib/                   # data loading + search, media lookups,
+                                   # dimensions, formatters, hash router
 ```
