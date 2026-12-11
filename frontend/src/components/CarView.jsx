@@ -194,6 +194,13 @@ export default function CarView({ index, makeIdx, makeData, route, units, onView
             </section>
           )}
 
+          {trim.prelim && (
+            <p className="rounded-xl border border-amber-500/25 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200/90 leading-relaxed">
+              New model year: EPA has not published fuel-economy ratings for this car yet, so only its
+              certification data (engine, power, drivetrain) is shown.
+            </p>
+          )}
+
           <StatsPanel trim={trim} units={units} dims={dims} dimsLoading={dimsLoading} />
 
           <p className="text-[11px] text-slate-600 leading-relaxed">

@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import csv
 import datetime as dt
+import hashlib
 import io
 import json
 import re
@@ -175,13 +176,15 @@ def read_xlsx(data: bytes) -> list[dict]:
     return rows
 
 
-def load_testcars(cache: Path | None) -> dict[int, list[tuple]]:
+def load_testcars(cache: Path | None) -> tuple[dict[int, list[tuple]], list[dict]]:
+    """Returns (horsepower lookup by year, raw rows in the 2010+ layout)."""
     by_year: dict[int, set] = defaultdict(set)
+    raw: list[dict] = []
     try:
         page = fetch(TESTCAR_PAGE, cache, "testcar-page.html").decode("utf-8", "replace")
     except Exception as exc:  # noqa: BLE001
         print(f"!! could not read EPA test-car page ({exc}); no horsepower data", file=sys.stderr)
-        return {}
+        return {}, []
     links = sorted(set(re.findall(r'href="(https://www\.epa\.gov/[^"]*te?stcar[^"]*\.(?:xlsx|csv))"', page)))
     for url in links:
         name = url.rsplit("/", 1)[1]
@@ -194,8 +197,9 @@ def load_testcars(cache: Path | None) -> dict[int, list[tuple]]:
             continue
         for rec in parsed:
             by_year[rec[0]].add(rec)
+        raw += [r for r in rows if "represented test veh model" in r]
         print(f"   test cars: {name}: {len(parsed)} rows")
-    return {y: list(v) for y, v in by_year.items()}
+    return {y: list(v) for y, v in by_year.items()}, raw
 
 
 GENERIC = {"2wd", "4wd", "awd", "fwd", "rwd", "4x4", "4x2", "ffv", "pickup", "truck",
@@ -234,6 +238,179 @@ def match_hp(testcars: dict[int, list[tuple]], v: dict) -> int | None:
             # Several equally good candidates: take the most common rating.
             return Counter(best_hp).most_common(1)[0][0]
     return None
+
+
+# ── newest model years (EPA certification data) ──────────────────────────────
+# The fuel-economy dataset lags behind new model years (and its mirror lags
+# further). EPA's test-car lists are published earlier, so they are used to add
+# models/years the main dataset does not cover yet. These entries have engine,
+# power and drivetrain data but no fuel-economy label values.
+
+TC_DRIVE = {
+    "2-wheel drive, front": "Front-Wheel Drive",
+    "2-wheel drive, rear": "Rear-Wheel Drive",
+    "all wheel drive": "All-Wheel Drive",
+    "4-wheel drive": "4-Wheel Drive",
+    "part-time 4-wheel drive": "Part-time 4-Wheel Drive",
+}
+
+
+def tc_transmission(kind: str, gears: int | None) -> str | None:
+    k = kind.lower()
+    g = gears or ""
+    if not k:
+        return None
+    if k.startswith("manual"):
+        return f"Manual {g}-spd" if g else "Manual"
+    if "continuously variable" in k:
+        return f"Automatic (AV-S{g})" if ("selectable" in k and g) else "Automatic (variable gear ratios)"
+    if k.startswith("automated manual"):
+        if not g:
+            return "Automatic"
+        return f"Automatic (AM-S{g})" if "selectable" in k else f"Automatic (AM{g})"
+    if k.startswith("semi-automatic") and g:
+        return f"Automatic (S{g})"
+    return f"Automatic {g}-spd" if g else "Automatic"
+
+
+def tidy_model(name: str, make: str = "") -> str:
+    name = re.sub(r"\s+", " ", name).strip()
+    if name.isupper():
+        name = " ".join(w.capitalize() if (w.isalpha() and len(w) >= 4) else w for w in name.split(" "))
+    # "Ford Maverick AWD" filed under Ford -> "Maverick AWD"
+    if make and name.lower().startswith(make.lower() + " "):
+        name = name[len(make) + 1:]
+    return name
+
+
+# Spellings used in the test-car lists that differ from the main dataset.
+MAKE_ALIASES = {"bmx": "bmw", "rangerover": "landrover", "mercedes": "mercedesbenz", "mercedesamg": "mercedesbenz"}
+
+
+def squash(s: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", s.lower())
+
+
+def supplement_from_testcars(tree: dict, rows: list[dict], vehicles: list[dict]) -> int:
+    """Add (make, model, year) combinations the main dataset has no data for."""
+    if not rows:
+        return 0
+    data_max = max(v["_year"] for v in vehicles if v.get("_year"))
+    year_cap = dt.date.today().year + 2
+
+    make_names = {norm_make(m): m for m in tree}
+
+    def resolve_make(raw: str) -> str | None:
+        key = norm_make(raw)
+        key = MAKE_ALIASES.get(key, key)
+        if not key or key.isdigit():
+            return None  # junk rows
+        if key in make_names:
+            return make_names[key]
+        # "Bugatti Rimac", "Pagani SpA", "INEOS Automotive Ltd" -> the known make
+        for known_key, name in make_names.items():
+            if len(known_key) >= 5 and key.startswith(known_key):
+                return name
+        name = raw.title() if raw.isupper() or raw.islower() else raw
+        make_names[key] = name
+        return name
+
+    # Known model names per make, as (tokens, squashed name, base model, is_full_model_name)
+    known: dict[str, list[tuple]] = defaultdict(set)
+    for v in vehicles:
+        if v.get("_year"):
+            known[v["make"]].add((tuple(tokens(v["model"])), squash(v["model"]), v["basemodel"], True))
+            known[v["make"]].add((tuple(tokens(v["basemodel"])), squash(v["basemodel"]), v["basemodel"], False))
+    known = {m: sorted((k for k in ks if k[0]), key=lambda k: -len(k[1])) for m, ks in known.items()}
+
+    cache: dict[tuple, tuple] = {}
+
+    def place(make: str, model: str) -> tuple[str, str]:
+        """Find the (make, base model) an EPA test-car model name belongs to."""
+        key = (make, model)
+        if key in cache:
+            return cache[key]
+        mt, flat = tuple(tokens(model)), squash(model)
+        found = None
+        # 1. same make: a known model/base name is a word-prefix of this one
+        for t, _, base, _ in known.get(make, ()):
+            if mt[: len(t)] == t:
+                found = (make, base)
+                break
+        # 2. same make, ignoring spacing/punctuation ("C 300 4MATIC" = "C300 4matic")
+        if not found:
+            for _, sq, base, full in known.get(make, ()):
+                if full and len(sq) >= 4 and flat.startswith(sq):
+                    found = (make, base)
+                    break
+        # 3. filed under the parent company (MINI / Rolls-Royce under BMW, Lexus under Toyota)
+        if not found:
+            for other, entries in known.items():
+                if other == make:
+                    continue
+                for t, _, base, full in entries:
+                    strong = (full and len(t) >= 2) or (not full and len(t[0]) >= 5)
+                    if strong and mt[: len(t)] == t:
+                        found = (other, base)
+                        break
+                if found:
+                    break
+        cache[key] = found or (make, model)
+        return cache[key]
+
+    covered = {(make, base, year) for make in tree for base in tree[make] for year in tree[make][base]}
+    seen, added = set(), 0
+    for r in rows:
+        year = num(r.get("model year"), int)
+        raw_make = r.get("represented test veh make", "").strip()
+        hp = pos(r.get("rated horsepower"), int)
+        if not (year and raw_make and hp) or not (data_max <= year <= year_cap) or hp > 2500:
+            continue
+        make = resolve_make(raw_make)
+        model = tidy_model(r.get("represented test veh model", ""), make or "")
+        if not make or not model:
+            continue
+        make, base = place(make, model)
+        if (make, base, year) in covered:
+            continue
+
+        litres = pos(r.get("test veh displacement (l)"))
+        electric = not litres or litres < 0.05
+        fuel_desc = r.get("test fuel type description", "").lower()
+        gears = pos(r.get("# of gears"), int)
+        trim = {
+            "name": model,
+            "trim": trim_label(model, base),
+            "displ": None if electric else round(litres, 1),
+            "cyl": None if electric else pos(r.get("# of cylinders and rotors"), int),
+            "drive": TC_DRIVE.get(r.get("drive system description", "").lower()),
+            "trans": tc_transmission(r.get("tested transmission type", ""), gears),
+            "hp": hp,
+            "prelim": True,
+        }
+        if electric and "hydrogen" in fuel_desc:
+            trim.update(fuel="Hydrogen", atv="FCV")
+        elif electric:
+            trim.update(fuel="Electricity", atv="EV")
+        elif "diesel" in fuel_desc:
+            trim.update(fuel="Diesel", atv="Diesel")
+        else:
+            trim["fuel"] = "Gasoline"
+            if re.search(r"\bphev\b|plug-in|e-hybrid", model, re.I):
+                trim["atv"] = "Plug-in Hybrid"
+            elif re.search(r"\bhybrid\b|\bhev\b", model, re.I):
+                trim["atv"] = "Hybrid"
+        trim = {k: val for k, val in trim.items() if val not in (None, "", False)}
+
+        # One entry per distinct configuration (a car is tested many times)
+        sig = (make, year) + tuple(sorted((k, str(x)) for k, x in trim.items() if k not in ("fuel", "atv")))
+        if sig in seen:
+            continue
+        seen.add(sig)
+        trim["id"] = "c" + hashlib.md5(repr(sig).encode()).hexdigest()[:9]
+        tree[make][base][year].append(trim)
+        added += 1
+    return added
 
 
 # ── build ─────────────────────────────────────────────────────────────────────
@@ -286,7 +463,7 @@ def main() -> int:
     print(f"   {len(vehicles)} vehicle records from {source}")
 
     print("-> downloading EPA test-car lists (horsepower)")
-    testcars = load_testcars(args.cache)
+    testcars, testcar_rows = load_testcars(args.cache)
 
     # make -> model -> year -> [trims]
     tree: dict = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
@@ -308,6 +485,12 @@ def main() -> int:
         total += 1
         matched += hp is not None
         tree[make][v["basemodel"]][year].append(trim)
+
+    extra = supplement_from_testcars(tree, testcar_rows, vehicles)
+    if extra:
+        print(f"   added {extra} trims for recent model years from EPA certification data")
+    total += extra
+    matched += extra
 
     if OUT.exists():
         shutil.rmtree(OUT)

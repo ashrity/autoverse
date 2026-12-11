@@ -25,6 +25,7 @@ Actions builds the car database and the site, and publishes it to GitHub Pages.
 |------|--------|------|
 | Makes, models, years, trims, engine, drivetrain, efficiency | [fueleconomy.gov](https://www.fueleconomy.gov/feg/download.shtml) (U.S. EPA / DOE) | build time |
 | Horsepower | [EPA test-car data](https://www.epa.gov/compliance-and-fuel-economy-data/data-cars-used-testing-fuel-economy), matched by year, make, model and engine (model years 2000+) | build time |
+| Newest model years not yet in the fuel-economy dataset | EPA test-car data (engine, power, drivetrain only) | build time |
 | Dimensions, curb weight | [NHTSA vPIC](https://vpic.nhtsa.dot.gov/api/) Canadian Vehicle Specifications | in the browser |
 | 3D models | [Sketchfab](https://sketchfab.com) search + embed | in the browser |
 | Photos | [Wikimedia Commons](https://commons.wikimedia.org) | in the browser |
