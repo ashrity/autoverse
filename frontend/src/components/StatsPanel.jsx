@@ -1,326 +1,118 @@
-import { motion } from 'framer-motion'
 import {
-  Zap, Gauge, Timer, Wind, Cog, Fuel, Car, ArrowRight,
-  Maximize2, Weight, Droplets, Leaf, Users, DoorOpen,
-  Activity, RotateCcw, Mountain, Hash
+  Zap, Gauge, Cog, Fuel, Car, Maximize2, Weight, Leaf, Users, Activity,
+  Hash, Wind, Battery, DollarSign, Package, Route, Award, Scale,
 } from 'lucide-react'
 import StatCard from './StatCard'
 import {
-  psToHp, nmToLbFt, kphToMph, kgToLbs, mmToIn, ccToL,
-  lToGal, lper100ToMpg, formatEngineType, formatDrive,
-  formatTransmission, formatFuel, formatPosition, orNull,
-} from '../utils/formatters'
+  hpToKw, mpgToL100, gpmToGpkm, miToKm, cmToIn, kgToLb, cuFtToL, fmtNum,
+  formatDrive, parseTransmission, aspiration, engineNotes, isElectric, powertrainType,
+} from '../lib/formatters'
 
-// ── Section header ─────────────────────────────────────────────────────────────
-const Section = ({ title, children }) => {
-  const visibleChildren = Array.isArray(children)
-    ? children.filter(Boolean)
-    : children ? [children] : []
-
-  if (visibleChildren.length === 0) return null
-
+const Section = ({ title, note, children }) => {
+  const kids = (Array.isArray(children) ? children.flat() : [children]).filter(Boolean)
+  if (kids.length === 0) return null
   return (
-    <div>
-      <h3 className="accent-underline text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-4">
-        {title}
-      </h3>
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-2 xl:grid-cols-3 gap-3">
-        {children}
+    <section>
+      <div className="flex items-baseline justify-between gap-3 mb-3">
+        <h3 className="section-title">{title}</h3>
+        {note && <span className="text-[10px] text-slate-600 text-right">{note}</span>}
       </div>
-    </div>
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">{children}</div>
+    </section>
   )
 }
 
-// ── Tag badge ──────────────────────────────────────────────────────────────────
-const Tag = ({ label, value, accent = 'slate' }) => {
-  if (!value) return null
-  const colors = {
-    red: 'border-red-500/30 text-red-300 bg-red-950/30',
-    green: 'border-green-500/30 text-green-300 bg-green-950/30',
-    blue: 'border-blue-500/30 text-blue-300 bg-blue-950/30',
-    slate: 'border-surface-border text-slate-400 bg-surface-raised',
+/** Efficiency in the chosen unit system. EVs report MPGe. */
+function economy(mpg, metric, electric) {
+  if (!mpg) return {}
+  if (electric) {
+    const kwh100mi = 3370.5 / mpg // 33.705 kWh per gallon-equivalent
+    return metric
+      ? { value: (kwh100mi / 1.60934).toFixed(1), unit: 'kWh/100km', sub: `${mpg} MPGe` }
+      : { value: mpg, unit: 'MPGe', sub: `${kwh100mi.toFixed(0)} kWh/100 mi` }
   }
-  return (
-    <span className={`inline-flex flex-col rounded-lg border px-3 py-1.5 text-xs ${colors[accent]}`}>
-      <span className="text-[9px] uppercase tracking-widest opacity-70 font-semibold">{label}</span>
-      <span className="font-bold text-sm leading-tight mt-0.5">{value}</span>
-    </span>
-  )
+  return metric
+    ? { value: mpgToL100(mpg), unit: 'L/100km', sub: `${mpg} MPG` }
+    : { value: mpg, unit: 'MPG', sub: `${mpgToL100(mpg)} L/100km` }
 }
 
-export default function StatsPanel({ trim, onTrimChange, allTrims }) {
-  if (!trim) return null
+export default function StatsPanel({ trim: t, units, dims, dimsLoading }) {
+  const metric = units === 'metric'
+  const electric = isElectric(t)
+  const trans = parseTransmission(t.trans)
+  const kw = hpToKw(t.hp)
 
-  const t = trim // alias
+  const len = (cm) => (metric
+    ? { value: cm ? fmtNum(Math.round(cm * 10)) : null, unit: 'mm', sub: cm ? `${cmToIn(cm)} in` : null }
+    : { value: cmToIn(cm), unit: 'in', sub: cm ? `${fmtNum(Math.round(cm * 10))} mm` : null })
 
-  // ── Computed values ──────────────────────────────────────────────────────────
-  const hp       = psToHp(t.model_engine_power_ps)
-  const ps       = orNull(t.model_engine_power_ps)
-  const lbFt     = nmToLbFt(t.model_engine_torque_nm)
-  const nm       = orNull(t.model_engine_torque_nm)
-  const topMph   = kphToMph(t.model_top_speed_kph)
-  const topKph   = orNull(t.model_top_speed_kph)
-  const time060  = orNull(t.model_0_to_100_kph)          // 0–100 kph ≈ 0–62 mph
-  const displacement = ccToL(t.model_engine_cc)
-  const engineType   = formatEngineType(t.model_engine_type, t.model_engine_cyl)
-  const drive        = formatDrive(t.model_drive)
-  const transmission = formatTransmission(t.model_transmission_type)
-  const fuel         = formatFuel(t.model_engine_fuel)
-  const weight       = kgToLbs(t.model_weight_kg)
-  const weightKg     = orNull(t.model_weight_kg)
-  const fuelCapGal   = lToGal(t.model_fuel_cap_l)
-  const fuelCapL     = orNull(t.model_fuel_cap_l)
-  const hwMpg        = t.model_lkm_hwy   ? lper100ToMpg(t.model_lkm_hwy)   : null
-  const cityMpg      = t.model_lkm_city  ? lper100ToMpg(t.model_lkm_city)  : null
-  const lenIn        = mmToIn(t.model_length_mm)
-  const widIn        = mmToIn(t.model_width_mm)
-  const htIn         = mmToIn(t.model_height_mm)
-  const wbIn         = mmToIn(t.model_wheelbase_mm)
-  const enginePos    = formatPosition(t.model_engine_position)
-
-  // Car name heading
-  const carName = [t.model_year, t.model_make_display, t.model_name, t.model_trim]
-    .filter(Boolean).join(' ')
+  const curbLb = kgToLb(dims?.curbKg)
+  const lbPerHp = curbLb && t.hp ? (curbLb / t.hp).toFixed(1) : null
+  const hpPerTonne = dims?.curbKg && t.hp ? Math.round(t.hp / (dims.curbKg / 1000)) : null
 
   return (
-    <motion.div
-      key={trim.model_id}
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      transition={{ duration: 0.3 }}
-      className="flex flex-col gap-6 overflow-y-auto h-full"
-    >
-      {/* ── Car identity header ── */}
-      <div className="space-y-2">
-        <h2 className="text-xl font-bold text-white leading-tight">{carName}</h2>
-
-        {/* Badges row */}
-        <div className="flex flex-wrap gap-2">
-          {t.model_body    && <Tag label="Body"  value={t.model_body}           accent="slate" />}
-          {t.model_doors   && <Tag label="Doors" value={`${t.model_doors} Doors`} accent="slate" />}
-          {t.model_seats   && <Tag label="Seats" value={`${t.model_seats} Seats`} accent="slate" />}
-          {drive           && <Tag label="Drive" value={drive}                  accent="green" />}
-          {fuel            && <Tag label="Fuel"  value={fuel}                   accent="blue"  />}
-        </div>
-
-        {/* Trim selector (if multiple trims) */}
-        {allTrims && allTrims.length > 1 && (
-          <div className="flex items-center gap-2 mt-1">
-            <span className="text-[10px] uppercase tracking-widest text-slate-500 font-semibold">Trim:</span>
-            <select
-              value={trim.model_id}
-              onChange={(e) => {
-                const next = allTrims.find((x) => x.model_id === e.target.value)
-                if (next) onTrimChange(next)
-              }}
-              className="bg-surface-card border border-surface-border text-white text-xs rounded-lg px-3 py-1.5 focus:outline-none focus:border-accent"
-            >
-              {allTrims.map((tr) => (
-                <option key={tr.model_id} value={tr.model_id}>
-                  {tr.model_trim || 'Base'} — {tr.model_engine_power_ps ? `${psToHp(tr.model_engine_power_ps)} HP` : ''}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-      </div>
-
-      {/* ── PERFORMANCE ── */}
-      <Section title="Performance">
-        <StatCard
-          icon={Zap}
-          label="Horsepower"
-          value={hp}
-          unit="HP"
-          sub={ps ? `${ps} PS` : undefined}
-          accent="red"
-          size="lg"
-          delay={0}
-        />
-        <StatCard
-          icon={Activity}
-          label="Torque"
-          value={lbFt}
-          unit="lb-ft"
-          sub={nm ? `${nm} Nm` : undefined}
-          accent="orange"
-          size="md"
-          delay={0.05}
-        />
-        <StatCard
-          icon={Timer}
-          label="0–100 km/h"
-          value={time060}
-          unit="sec"
-          sub="(≈ 0–62 mph)"
-          accent="red"
-          size="md"
-          delay={0.1}
-        />
-        <StatCard
-          icon={Gauge}
-          label="Top Speed"
-          value={topMph}
-          unit="mph"
-          sub={topKph ? `${topKph} km/h` : undefined}
-          accent="orange"
-          size="md"
-          delay={0.15}
-        />
+    <div className="flex flex-col gap-7">
+      <Section title="Performance & engine" note={t.hp ? 'Horsepower: EPA-rated' : null}>
+        <StatCard icon={Zap} label="Horsepower" accent="red" size="lg"
+          value={metric ? kw : t.hp} unit={metric ? 'kW' : 'hp'}
+          sub={t.hp ? (metric ? `${t.hp} hp` : `${kw} kW`) : null} />
+        <StatCard icon={Scale} label="Power-to-weight" accent="red"
+          value={metric ? hpPerTonne : lbPerHp} unit={metric ? 'hp/tonne' : 'lb/hp'} />
+        <StatCard icon={Cog} label="Displacement" accent="orange"
+          value={t.displ ? t.displ.toFixed(1) : null} unit="L"
+          sub={t.displ ? `${fmtNum(Math.round(t.displ * 1000))} cc` : null} />
+        <StatCard icon={Hash} label="Cylinders" accent="orange" value={t.cyl} />
+        <StatCard icon={Wind} label="Aspiration" accent="orange" value={aspiration(t)} />
+        <StatCard icon={Battery} label={electric ? 'Motor' : 'Hybrid system'} accent="orange" value={t.motor} />
+        <StatCard icon={Activity} label="Engine notes" accent="orange" value={engineNotes(t.eng)} />
       </Section>
 
-      {/* ── ENGINE ── */}
-      <Section title="Engine">
-        <StatCard
-          icon={Cog}
-          label="Displacement"
-          value={displacement}
-          unit="L"
-          sub={t.model_engine_cc ? `${t.model_engine_cc} cc` : undefined}
-          accent="blue"
-          size="md"
-          delay={0.05}
-        />
-        <StatCard
-          icon={Hash}
-          label="Configuration"
-          value={engineType}
-          accent="blue"
-          size="md"
-          delay={0.1}
-        />
-        <StatCard
-          icon={Mountain}
-          label="Engine Position"
-          value={enginePos}
-          accent="blue"
-          size="sm"
-          delay={0.15}
-        />
-        <StatCard
-          icon={RotateCcw}
-          label="Compression"
-          value={orNull(t.model_engine_compression)}
-          accent="blue"
-          size="sm"
-          delay={0.2}
-        />
-        <StatCard
-          icon={Activity}
-          label="Power RPM"
-          value={orNull(t.model_engine_power_rpm)}
-          unit="RPM"
-          accent="blue"
-          size="sm"
-          delay={0.25}
-        />
-        <StatCard
-          icon={Activity}
-          label="Torque RPM"
-          value={orNull(t.model_engine_torque_rpm)}
-          unit="RPM"
-          accent="blue"
-          size="sm"
-          delay={0.3}
-        />
-      </Section>
-
-      {/* ── DRIVETRAIN ── */}
       <Section title="Drivetrain">
-        <StatCard
-          icon={Car}
-          label="Drive"
-          value={drive}
-          accent="green"
-          size="md"
-          delay={0.05}
-        />
-        <StatCard
-          icon={Cog}
-          label="Transmission"
-          value={transmission}
-          accent="green"
-          size="md"
-          delay={0.1}
-        />
-        <StatCard
-          icon={Hash}
-          label="Gears"
-          value={orNull(t.model_transmission_gears)}
-          accent="green"
-          size="sm"
-          delay={0.15}
-        />
+        <StatCard icon={Car} label="Drive" accent="green" value={formatDrive(t.drive)} sub={t.drive} />
+        <StatCard icon={Cog} label="Transmission" accent="green" value={trans?.type} sub={t.trans} />
+        <StatCard icon={Hash} label="Gears" accent="green" value={trans?.gears > 1 ? trans.gears : null} />
       </Section>
 
-      {/* ── DIMENSIONS & WEIGHT ── */}
-      <Section title="Dimensions & Weight">
-        <StatCard icon={Maximize2} label="Length"    value={lenIn} unit="in" sub={t.model_length_mm    ? `${t.model_length_mm} mm`    : undefined} accent="purple" size="sm" delay={0.05} />
-        <StatCard icon={Maximize2} label="Width"     value={widIn} unit="in" sub={t.model_width_mm     ? `${t.model_width_mm} mm`     : undefined} accent="purple" size="sm" delay={0.1}  />
-        <StatCard icon={Maximize2} label="Height"    value={htIn}  unit="in" sub={t.model_height_mm    ? `${t.model_height_mm} mm`    : undefined} accent="purple" size="sm" delay={0.15} />
-        <StatCard icon={Maximize2} label="Wheelbase" value={wbIn}  unit="in" sub={t.model_wheelbase_mm ? `${t.model_wheelbase_mm} mm` : undefined} accent="purple" size="sm" delay={0.2}  />
-        <StatCard
-          icon={Weight}
-          label="Curb Weight"
-          value={weight}
-          unit="lbs"
-          sub={weightKg ? `${weightKg} kg` : undefined}
-          accent="purple"
-          size="sm"
-          delay={0.25}
-        />
+      <Section title="Efficiency" note="EPA estimates">
+        <StatCard icon={Gauge} label="Combined" accent="teal" size="lg" {...economy(t.comb, metric, electric)} />
+        <StatCard icon={Gauge} label="City" accent="teal" {...economy(t.city, metric, electric)} />
+        <StatCard icon={Gauge} label="Highway" accent="teal" {...economy(t.hwy, metric, electric)} />
+        {t.combA && (
+          <StatCard icon={Gauge} label={t.atv === 'Plug-in Hybrid' ? 'Combined (electric)' : `Combined (${t.fuel2 || 'alt fuel'})`}
+            accent="teal" {...economy(t.combA, metric, t.atv === 'Plug-in Hybrid')} />
+        )}
+        <StatCard icon={Route} label={electric ? 'Range' : 'Electric range'} accent="teal"
+          value={metric ? miToKm(t.range) : t.range} unit={metric ? 'km' : 'mi'}
+          sub={t.range ? (metric ? `${t.range} mi` : `${miToKm(t.range)} km`) : null} />
+        <StatCard icon={Battery} label="Charge time (240V)" accent="teal" value={t.charge240} unit="hrs" />
+        <StatCard icon={Fuel} label="Fuel" accent="teal" value={t.fuel} sub={powertrainType(t)} />
+        <StatCard icon={Leaf} label="CO₂ (tailpipe)" accent="teal"
+          value={metric ? gpmToGpkm(t.co2) : t.co2} unit={metric ? 'g/km' : 'g/mi'}
+          sub={t.co2 ? (metric ? `${t.co2} g/mi` : `${gpmToGpkm(t.co2)} g/km`) : null} />
+        <StatCard icon={DollarSign} label="Annual fuel cost" accent="teal"
+          value={t.fuelCost ? `$${fmtNum(t.fuelCost)}` : null} sub="EPA estimate, 15k mi/yr" />
+        <StatCard icon={Award} label="EPA fuel economy score" accent="teal" value={t.feScore} unit="/ 10" />
+        <StatCard icon={Award} label="EPA greenhouse score" accent="teal" value={t.ghgScore} unit="/ 10" />
       </Section>
 
-      {/* ── FUEL & EFFICIENCY ── */}
-      <Section title="Fuel & Efficiency">
-        <StatCard
-          icon={Droplets}
-          label="Tank Capacity"
-          value={fuelCapGal}
-          unit="gal"
-          sub={fuelCapL ? `${fuelCapL} L` : undefined}
-          accent="teal"
-          size="sm"
-          delay={0.05}
-        />
-        <StatCard
-          icon={Wind}
-          label="Highway MPG"
-          value={hwMpg}
-          unit="MPG"
-          sub={t.model_lkm_hwy ? `${t.model_lkm_hwy} L/100km` : undefined}
-          accent="teal"
-          size="sm"
-          delay={0.1}
-        />
-        <StatCard
-          icon={Wind}
-          label="City MPG"
-          value={cityMpg}
-          unit="MPG"
-          sub={t.model_lkm_city ? `${t.model_lkm_city} L/100km` : undefined}
-          accent="teal"
-          size="sm"
-          delay={0.15}
-        />
-        <StatCard
-          icon={Leaf}
-          label="CO₂"
-          value={orNull(t.model_co2)}
-          unit="g/km"
-          accent="teal"
-          size="sm"
-          delay={0.2}
-        />
-        <StatCard
-          icon={Fuel}
-          label="Fuel Type"
-          value={fuel}
-          accent="teal"
-          size="sm"
-          delay={0.25}
-        />
+      <Section
+        title="Dimensions & weight"
+        note={dims ? `NHTSA data for “${dims.matched}”` : dimsLoading ? 'Looking up dimensions…' : null}
+      >
+        <StatCard icon={Maximize2} label="Length" accent="purple" {...len(dims?.lengthCm)} />
+        <StatCard icon={Maximize2} label="Width" accent="purple" {...len(dims?.widthCm)} />
+        <StatCard icon={Maximize2} label="Height" accent="purple" {...len(dims?.heightCm)} />
+        <StatCard icon={Maximize2} label="Wheelbase" accent="purple" {...len(dims?.wheelbaseCm)} />
+        <StatCard icon={Weight} label="Curb weight" accent="purple"
+          value={metric ? fmtNum(dims?.curbKg) : fmtNum(curbLb)} unit={metric ? 'kg' : 'lb'}
+          sub={dims?.curbKg ? (metric ? `${fmtNum(curbLb)} lb` : `${fmtNum(dims.curbKg)} kg`) : null} />
+        <StatCard icon={Scale} label="Weight split (F/R)" accent="purple" value={dims?.weightDist} unit="%" />
+        <StatCard icon={Users} label="Passenger volume" accent="purple"
+          value={metric ? fmtNum(cuFtToL(t.paxVol)) : t.paxVol} unit={metric ? 'L' : 'cu ft'} />
+        <StatCard icon={Package} label="Cargo volume" accent="purple"
+          value={metric ? fmtNum(cuFtToL(t.cargoVol)) : t.cargoVol} unit={metric ? 'L' : 'cu ft'} />
+        <StatCard icon={Car} label="EPA size class" accent="purple" value={t.cls} />
       </Section>
-    </motion.div>
+    </div>
   )
 }

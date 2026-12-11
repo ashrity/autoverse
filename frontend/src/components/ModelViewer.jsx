@@ -1,180 +1,93 @@
-import { useState } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
-import { Box, ExternalLink, Info, ImageOff, Image } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Box, ExternalLink, Play } from 'lucide-react'
 
-export default function ModelViewer({ modelInfo, carName }) {
-  const [frameLoaded, setFrameLoaded] = useState(false)
-  const [imgError,    setImgError]    = useState(false)
+/**
+ * Interactive Sketchfab 3D viewer. Shows a poster first and only loads the
+ * (heavy) WebGL embed once the visitor presses play.
+ */
+export default function ModelViewer({ models }) {
+  const [idx, setIdx] = useState(0)
+  const [playing, setPlaying] = useState(false)
 
-  const has3D    = modelInfo?.found
-  const hasPhoto = !has3D && modelInfo?.imageInfo?.found && !imgError
-  const noVisual = !has3D && !hasPhoto
+  useEffect(() => { setIdx(0); setPlaying(false) }, [models])
 
-  const embedUrl = has3D
-    ? `https://sketchfab.com/models/${modelInfo.model_id}/embed?autostart=1&ui_controls=1&ui_infos=0&ui_stop=0&ui_watermark=1&ui_watermark_link=0`
-    : null
+  const current = models[Math.min(idx, models.length - 1)]
+  if (!current) return null
+
+  const src = `${current.embedUrl}?autostart=1&ui_theme=dark&ui_infos=0&ui_hint=1&ui_inspector=0&ui_settings=0&ui_annotations=0&dnt=1`
 
   return (
-    <div className="relative w-full h-full min-h-[320px] bg-surface-card rounded-xl border border-surface-border overflow-hidden">
-      <AnimatePresence mode="wait">
-
-        {/* ── State 1: Sketchfab 3D embed ── */}
-        {has3D && (
-          <motion.div
-            key="viewer-3d"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="absolute inset-0"
+    <div className="flex flex-col h-full">
+      <div className="relative flex-1 min-h-0 bg-black/50">
+        {playing ? (
+          <iframe
+            key={current.uid}
+            title={`3D model: ${current.name}`}
+            src={src}
+            className="absolute inset-0 w-full h-full border-0"
+            allow="autoplay; fullscreen; xr-spatial-tracking"
+            allowFullScreen
+          />
+        ) : (
+          <button
+            onClick={() => setPlaying(true)}
+            className="group absolute inset-0 w-full h-full"
+            aria-label={`Load interactive 3D model: ${current.name}`}
           >
-            {!frameLoaded && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-surface-card z-10">
-                <div className="w-8 h-8 border-2 border-accent/30 border-t-accent rounded-full animate-spin" />
-                <p className="text-slate-500 text-sm">Loading 3D model…</p>
-              </div>
+            {current.poster && (
+              <img src={current.poster} alt="" className="absolute inset-0 w-full h-full object-cover opacity-80 group-hover:opacity-100 transition-opacity" />
             )}
-            <iframe
-              key={embedUrl}
-              title={`3D model — ${carName}`}
-              src={embedUrl}
-              allow="autoplay; fullscreen; xr-spatial-tracking"
-              className="model-frame"
-              onLoad={() => setFrameLoaded(true)}
-            />
-            {/* Model name badge */}
-            {modelInfo.model_name && (
-              <div className="absolute bottom-3 left-3 z-20 flex items-center gap-1.5 bg-black/60 backdrop-blur-sm rounded-md px-2.5 py-1 text-xs text-slate-300">
-                <Info size={11} className="text-accent" />
-                {modelInfo.model_name}
-              </div>
-            )}
-          </motion.div>
+            <span className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-black/20" />
+            <span className="absolute inset-0 flex flex-col items-center justify-center gap-3">
+              <span className="w-16 h-16 rounded-full bg-accent flex items-center justify-center shadow-glow group-hover:scale-110 transition-transform">
+                <Play size={26} className="text-white ml-1" fill="currentColor" />
+              </span>
+              <span className="text-sm font-semibold text-white drop-shadow">Explore in 3D</span>
+              <span className="text-[11px] text-slate-300 drop-shadow">Drag to rotate · scroll to zoom</span>
+            </span>
+          </button>
         )}
+      </div>
 
-        {/* ── State 2: 2D Wikipedia reference photo ── */}
-        {hasPhoto && (
-          <motion.div
-            key="viewer-photo"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="absolute inset-0 flex flex-col"
-          >
-            {/* Image */}
-            <div className="flex-1 relative overflow-hidden">
-              <img
-                src={modelInfo.imageInfo.url}
-                alt={carName}
-                onError={() => setImgError(true)}
-                className="w-full h-full object-contain bg-black/30"
-              />
-            </div>
+      <div className="border-t border-surface-border bg-surface-raised px-3 py-2.5 flex flex-col gap-2">
+        <div className="flex items-center gap-2 text-xs text-slate-400 min-w-0">
+          <Box size={12} className="text-accent shrink-0" />
+          <span className="truncate">
+            <a href={current.url} target="_blank" rel="noreferrer" className="text-slate-200 hover:text-accent font-medium">
+              {current.name}
+            </a>{' '}
+            by{' '}
+            {current.authorUrl
+              ? <a href={current.authorUrl} target="_blank" rel="noreferrer" className="hover:text-accent">{current.author}</a>
+              : current.author}
+            {current.license && <span className="text-slate-600"> · {current.license}</span>}
+          </span>
+          <a href={current.url} target="_blank" rel="noreferrer" className="ml-auto shrink-0 text-slate-500 hover:text-accent flex items-center gap-1" title="Open on Sketchfab">
+            Sketchfab <ExternalLink size={10} />
+          </a>
+        </div>
 
-            {/* Footer bar */}
-            <div className="flex items-center justify-between gap-3 px-4 py-2.5 bg-surface-raised border-t border-surface-border">
-              <div className="flex items-center gap-2 text-slate-400 text-xs">
-                <Image size={13} className="text-accent shrink-0" />
-                <span className="font-medium text-white truncate">
-                  {modelInfo.imageInfo.title || carName}
-                </span>
-                <span className="text-slate-600 shrink-0">· Wikipedia</span>
-              </div>
-              {modelInfo.imageInfo.page_url && (
-                <a
-                  href={modelInfo.imageInfo.page_url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="shrink-0 flex items-center gap-1 text-[11px] text-accent hover:underline"
-                >
-                  View article <ExternalLink size={10} />
-                </a>
-              )}
-            </div>
-
-            {/* "2D photo" badge */}
-            <div className="absolute top-3 left-3 flex items-center gap-1.5 bg-black/60 backdrop-blur-sm rounded-md px-2.5 py-1 text-xs text-slate-300">
-              <Image size={11} className="text-accent" />
-              Reference photo
-            </div>
-          </motion.div>
+        {models.length > 1 && (
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+            {models.map((m, i) => (
+              <button
+                key={m.uid}
+                onClick={() => { setIdx(i); setPlaying(false) }}
+                title={m.name}
+                aria-label={`3D model ${i + 1}: ${m.name}`}
+                className={`relative shrink-0 w-20 h-14 rounded-lg overflow-hidden border-2 transition-all ${
+                  i === idx ? 'border-accent' : 'border-surface-border opacity-60 hover:opacity-100'
+                }`}
+              >
+                {m.thumb && <img src={m.thumb} alt="" loading="lazy" className="w-full h-full object-cover" />}
+              </button>
+            ))}
+          </div>
         )}
-
-        {/* ── State 3: No visual available ── */}
-        {noVisual && (
-          <motion.div
-            key="no-visual"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="absolute inset-0 flex flex-col items-center justify-center gap-5 p-6 text-center"
-          >
-            {/* Subtle ring decoration */}
-            <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-              {[80, 140, 200].map((size) => (
-                <div
-                  key={size}
-                  className="absolute rounded-full border border-slate-800"
-                  style={{ width: size, height: size }}
-                />
-              ))}
-            </div>
-
-            <div className="relative z-10 w-16 h-16 rounded-2xl bg-surface-raised border border-surface-border flex items-center justify-center">
-              <ImageOff size={28} className="text-slate-600" />
-            </div>
-
-            <div className="relative z-10 space-y-1.5">
-              {carName ? (
-                <>
-                  <p className="text-white font-semibold">{carName}</p>
-                  <p className="text-slate-500 text-sm">No model available</p>
-                  <p className="text-slate-600 text-xs max-w-[220px]">
-                    {modelInfo?.reason === 'no_key'
-                      ? 'Configure a Sketchfab API key to enable 3D models.'
-                      : 'No 3D model or reference photo was found for this vehicle.'}
-                  </p>
-                </>
-              ) : (
-                <>
-                  <div className="flex items-center justify-center gap-2 text-slate-500">
-                    <Box size={16} />
-                    <span className="font-medium text-sm">Visual Viewer</span>
-                  </div>
-                  <p className="text-slate-600 text-xs">
-                    Select a car to load its 3D model or photo
-                  </p>
-                </>
-              )}
-            </div>
-
-            {/* Helper links */}
-            {carName && (
-              <div className="relative z-10 flex flex-col items-center gap-2">
-                {modelInfo?.reason === 'no_key' ? (
-                  <a
-                    href="https://sketchfab.com/settings/password-api"
-                    target="_blank"
-                    rel="noreferrer"
-                    className="flex items-center gap-1.5 text-xs text-accent hover:underline"
-                  >
-                    Get a free Sketchfab API key <ExternalLink size={10} />
-                  </a>
-                ) : (
-                  <a
-                    href={`https://sketchfab.com/search?q=${encodeURIComponent(carName)}&type=models`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="flex items-center gap-1.5 text-xs text-accent hover:underline"
-                  >
-                    Search {carName} on Sketchfab <ExternalLink size={10} />
-                  </a>
-                )}
-              </div>
-            )}
-          </motion.div>
-        )}
-
-      </AnimatePresence>
+        <p className="text-[10px] text-slate-600 leading-snug">
+          Community-made model, picked as the closest match for this year and trim — details may differ from the exact car.
+        </p>
+      </div>
     </div>
   )
 }

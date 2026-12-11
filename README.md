@@ -1,129 +1,71 @@
 # AutoVerse — The Automotive Encyclopedia
 
-A modern web app for car enthusiasts. Browse thousands of vehicles, explore full technical specs, and view interactive 3D models.
+Specs, interactive 3D models and photos for every car sold in the US since 1984.
 
----
+**Live site:** https://ashrity.github.io/autoverse/
 
-## Stack
-
-| Layer     | Technology                                   |
-|-----------|----------------------------------------------|
-| Backend   | Python · FastAPI · uvicorn                  |
-| Car Data  | [CarQuery API](https://www.carqueryapi.com) — free, no key needed |
-| 3D Models | [Sketchfab](https://sketchfab.com) embed — free account needed |
-| Frontend  | React 18 · Vite · Tailwind CSS · Framer Motion |
-
----
-
-## Quick Start
-
-### 1. Backend
-
-```bash
-cd autoverse/backend
-
-# Copy the env template
-cp .env.example .env
-
-# Create a virtual environment
-python -m venv venv
-
-# Activate it
-# Windows:
-venv\Scripts\activate
-# macOS/Linux:
-source venv/bin/activate
-
-# Install dependencies
-pip install -r requirements.txt
-
-# Run the API server
-python main.py
-```
-
-The API will start at **http://localhost:8000**
-API docs (Swagger): http://localhost:8000/docs
-
----
-
-### 2. Frontend
-
-```bash
-cd autoverse/frontend
-
-# Install dependencies
-npm install
-
-# Start the dev server
-npm run dev
-```
-
-Open **http://localhost:5173**
-
----
-
-## Optional: Enable 3D Models (Sketchfab)
-
-1. Create a **free** account at [sketchfab.com](https://sketchfab.com)
-2. Go to **Account Settings → Password & API**
-3. Copy your **API Token**
-4. Open `backend/.env` and paste it:
-   ```
-   SKETCHFAB_API_KEY=your_token_here
-   ```
-5. Restart the backend
-
-When configured, AutoVerse searches Sketchfab's huge library of 3D car models and embeds the best match automatically.
-
----
+AutoVerse is a fully static site: there is no server to run or pay for. GitHub
+Actions builds the car database and the site, and publishes it to GitHub Pages.
 
 ## Features
 
-- **400+ car makes**, thousands of models from CarQuery's database
-- **Full spec sheets**: horsepower, torque, 0–100 km/h, top speed, displacement, engine type, drivetrain, dimensions, weight, fuel economy, and more
-- **Trim selector**: switch between variants of the same car (e.g., BMW 3 Series M340i vs 330i)
-- **Dual units**: specs shown in both imperial and metric
-- **3D viewer**: embedded Sketchfab model with orbit controls (requires free API key)
-- **Dark UI** optimised for desktop, responsive layout
+- **Instant search** — type "porsche 911" or "2019 civic" (press `/` to focus)
+- **Browse** by make → model → year → trim, with shareable links for every car
+- **Interactive 3D models** — the closest-matching community model for the
+  selected year and trim, embedded from Sketchfab
+- **Photos** — year- and trim-matched photos from Wikimedia Commons, used when
+  no 3D model exists (and always available in the Photos tab)
+- **Spec sheets** — horsepower, engine, drivetrain, EPA fuel economy, range,
+  emissions, dimensions and weight, in US or metric units
+- **Recently viewed** cars, remembered in your browser
 
----
+## Data sources (all free, no API keys)
 
-## Converting to Mobile (Future)
+| Data | Source | When |
+|------|--------|------|
+| Makes, models, years, trims, engine, drivetrain, efficiency | [fueleconomy.gov](https://www.fueleconomy.gov/feg/download.shtml) (U.S. EPA / DOE) | build time |
+| Horsepower | [EPA test-car data](https://www.epa.gov/compliance-and-fuel-economy-data/data-cars-used-testing-fuel-economy), matched by year, make, model and engine (model years 2000+) | build time |
+| Dimensions, curb weight | [NHTSA vPIC](https://vpic.nhtsa.dot.gov/api/) Canadian Vehicle Specifications | in the browser |
+| 3D models | [Sketchfab](https://sketchfab.com) search + embed | in the browser |
+| Photos | [Wikimedia Commons](https://commons.wikimedia.org) | in the browser |
 
-**Easiest path — Capacitor:**
+The database covers US-market vehicles. 3D models are community-made and are
+chosen by best match on name, year and trim, so they can differ in detail from
+the exact car.
+
+## Run locally
+
 ```bash
-npm install @capacitor/core @capacitor/cli
-npx cap init
-npm run build
-npx cap add ios   # or android
-npx cap open ios
+# 1. Build the car database (writes frontend/public/data/, takes ~1 minute)
+pip install -r scripts/requirements.txt
+python scripts/build_data.py
+
+# 2. Start the site
+cd frontend
+npm install
+npm run dev        # http://localhost:5173
 ```
-Capacitor wraps the existing React web app in a native iOS/Android shell — no code rewrite needed.
 
-**Alternatively — React Native:**
-The Python FastAPI backend stays identical. Rebuild the UI in React Native, sharing your API hooks and formatter utilities.
+## Deployment
 
----
+`.github/workflows/deploy.yml` runs on every push to `main`, every Monday (to
+pick up new EPA data), and on demand from the Actions tab. It builds the
+database, builds the site with Vite and deploys `frontend/dist` to GitHub Pages.
 
-## Project Structure
+## Project structure
 
 ```
 autoverse/
-├── backend/
-│   ├── main.py            # FastAPI app — proxies CarQuery & Sketchfab APIs
-│   ├── requirements.txt
-│   └── .env.example
-└── frontend/
-    ├── src/
-    │   ├── App.jsx                        # Root layout and state
-    │   ├── components/
-    │   │   ├── Header.jsx                 # Top navigation bar
-    │   │   ├── SearchPanel.jsx            # Make → Model → Year → Trim dropdowns
-    │   │   ├── ModelViewer.jsx            # Sketchfab 3D embed or styled placeholder
-    │   │   ├── StatsPanel.jsx             # Organised stat sections
-    │   │   └── StatCard.jsx               # Individual animated stat card
-    │   └── utils/
-    │       └── formatters.js              # Unit conversions (PS→HP, Nm→lb-ft, etc.)
-    ├── vite.config.js                     # Proxies /api/* to FastAPI
-    └── tailwind.config.js
+├── .github/workflows/deploy.yml   # build + deploy to GitHub Pages
+├── scripts/build_data.py          # downloads EPA data -> static JSON database
+├── frontend/
+│   ├── public/data/               # generated database (not committed)
+│   └── src/
+│       ├── App.jsx                # routing between home / make / car pages
+│       ├── components/            # Header, SearchBox, Home, MakeView, CarView,
+│       │                          # MediaPanel, ModelViewer, ImageGallery, StatsPanel
+│       └── lib/                   # data loading + search, media lookups,
+│                                  # dimensions, formatters, hash router
+└── backend/                       # legacy FastAPI proxy (CarQuery + Unsplash);
+                                   # not used by the deployed site
 ```

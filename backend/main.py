@@ -3,7 +3,11 @@ from fastapi.middleware.cors import CORSMiddleware
 import httpx
 import json
 import asyncio
+import os
 from typing import Optional
+from dotenv import load_dotenv
+
+load_dotenv()
 
 app = FastAPI(title="AutoVerse API", description="Car data and image search API")
 
@@ -19,6 +23,9 @@ CARQUERY_BASE  = "https://www.carqueryapi.com/api/0.3/"
 COMMONS_API    = "https://commons.wikimedia.org/w/api.php"
 WIKI_API       = "https://en.wikipedia.org/w/api.php"
 WIKI_REST      = "https://en.wikipedia.org/api/rest_v1"
+UNSPLASH_API   = "https://api.unsplash.com"
+
+UNSPLASH_ACCESS_KEY = os.getenv("UNSPLASH_ACCESS_KEY", "")
 
 CARQUERY_HEADERS = {
     "User-Agent": "AutoVerse/1.0 (car enthusiast application)",
@@ -96,6 +103,84 @@ async def get_trims(make: str, model: str, year: str):
     if not trims:
         raise HTTPException(status_code=404, detail=f"No trims found for {year} {make} {model}")
     return trims
+
+
+# ── Unsplash image helpers ─────────────────────────────────────────────────────
+
+async def _unsplash_search_single(client: httpx.AsyncClient, query: str, per_page: int = 5) -> list[dict]:
+    """Search Unsplash for photos with a single query. Returns formatted image dicts."""
+    if not UNSPLASH_ACCESS_KEY:
+        return []
+    try:
+        resp = await client.get(
+            f"{UNSPLASH_API}/search/photos",
+            params={
+                "query": query,
+                "per_page": per_page,
+                "orientation": "landscape",
+            },
+            headers={"Authorization": f"Client-ID {UNSPLASH_ACCESS_KEY}"},
+            timeout=10.0,
+        )
+        if resp.status_code != 200:
+            return []
+        data = resp.json()
+        results = []
+        for photo in data.get("results", []):
+            results.append({
+                "url": photo["urls"].get("regular", photo["urls"]["small"]),
+                "fullUrl": photo["urls"]["full"],
+                "width": photo["width"],
+                "height": photo["height"],
+                "title": photo.get("description") or photo.get("alt_description") or query,
+                "source": "Unsplash",
+                "sourceUrl": photo["links"]["html"],
+                "photographerName": photo["user"]["name"],
+                "photographerUrl": photo["user"]["links"]["html"],
+                "downloadUrl": photo["links"]["download_location"],
+            })
+        return results
+    except Exception:
+        return []
+
+
+async def _unsplash_search(client: httpx.AsyncClient, make: str, model: str, year: str) -> list[dict]:
+    """Try multiple Unsplash queries from specific to broad, deduplicate results."""
+    if not UNSPLASH_ACCESS_KEY:
+        return []
+    queries = []
+    if year:
+        queries.append(f"{year} {make} {model} car")
+    queries.append(f"{make} {model} car")
+    if year:
+        queries.append(f"{make} {model} {year}")
+
+    all_results = await asyncio.gather(*[_unsplash_search_single(client, q, 5) for q in queries])
+
+    seen_ids: set[str] = set()
+    merged: list[dict] = []
+    for batch in all_results:
+        for img in batch:
+            url = img["sourceUrl"]
+            if url not in seen_ids:
+                seen_ids.add(url)
+                merged.append(img)
+
+    return merged[:5]
+
+
+async def _unsplash_trigger_download(client: httpx.AsyncClient, download_url: str):
+    """Trigger Unsplash download endpoint (required by API TOS)."""
+    if not UNSPLASH_ACCESS_KEY or not download_url:
+        return
+    try:
+        await client.get(
+            download_url,
+            headers={"Authorization": f"Client-ID {UNSPLASH_ACCESS_KEY}"},
+            timeout=5.0,
+        )
+    except Exception:
+        pass
 
 
 # ── Wikimedia Commons image helpers ───────────────────────────────────────────
@@ -197,17 +282,17 @@ def _relevance_score(img: dict, make: str, model: str, year: str) -> float:
     if any(w in title for w in make_words):  score += 2.0
     if any(w in title for w in model_words): score += 2.0
     if year and year in title:               score += 3.0   # year in filename is very specific
-    if img["mime"] == "image/png":           score += 1.0   # PNG may be transparent
-    score += min(img["width"], 2400) / 2400                 # prefer larger images
+    if img.get("mime") == "image/png":       score += 1.0   # PNG may be transparent
+    score += min(img.get("width", 0), 2400) / 2400          # prefer larger images
     return score
 
 
-async def _wikipedia_article_image(client: httpx.AsyncClient, make: str, model: str, year: str) -> Optional[dict]:
+async def _wikipedia_article_images(client: httpx.AsyncClient, make: str, model: str, year: str) -> list[dict]:
     """
-    Last-resort fallback: grab the lead image from the Wikipedia article about the car.
-    Returns a single image dict or None.
+    Grab images from the Wikipedia article about the car.
+    Returns the lead image plus any additional images from the article body.
     """
-    queries = [f"{year} {make} {model}", f"{make} {model}"]
+    queries = [f"{year} {make} {model}", f"{make} {model}"] if year else [f"{make} {model}"]
     for q in queries:
         try:
             search = await client.get(
@@ -219,6 +304,8 @@ async def _wikipedia_article_image(client: httpx.AsyncClient, make: str, model: 
             hits = search.json().get("query", {}).get("search", [])
             for hit in hits:
                 title = hit["title"].replace(" ", "_")
+
+                # Check lead image via summary
                 summary = await client.get(
                     f"{WIKI_REST}/page/summary/{title}",
                     headers={"Accept": "application/json"},
@@ -226,27 +313,73 @@ async def _wikipedia_article_image(client: httpx.AsyncClient, make: str, model: 
                 )
                 if summary.status_code != 200:
                     continue
-                data = summary.json()
-                desc = (data.get("description", "") + " " + data.get("extract", "")).lower()
-                if not any(kw in desc for kw in ("automobile", "car", "vehicle", "motor", "sedan", "coupe", "suv", "truck")):
+                sdata = summary.json()
+                desc = (sdata.get("description", "") + " " + sdata.get("extract", "")).lower()
+                if not any(kw in desc for kw in ("automobile", "car", "vehicle", "motor", "sedan", "coupe", "suv", "truck", "hatchback", "wagon", "pickup", "minivan", "crossover")):
                     continue
-                original  = data.get("originalimage", {}).get("source", "")
-                thumbnail = data.get("thumbnail", {}).get("source", "")
-                img_url   = original or thumbnail
-                if img_url:
-                    return {
-                        "url":       img_url,
-                        "fullUrl":   img_url,
+
+                page_url = sdata.get("content_urls", {}).get("desktop", {}).get("page", "")
+                results: list[dict] = []
+                seen_urls: set[str] = set()
+
+                # Lead image
+                original  = sdata.get("originalimage", {}).get("source", "")
+                thumbnail = sdata.get("thumbnail", {}).get("source", "")
+                lead_url  = original or thumbnail
+                if lead_url:
+                    seen_urls.add(lead_url)
+                    results.append({
+                        "url":       lead_url,
+                        "fullUrl":   lead_url,
                         "mime":      "image/jpeg",
-                        "width":     data.get("originalimage", {}).get("width", 800),
-                        "height":    data.get("originalimage", {}).get("height", 500),
-                        "title":     data.get("title", f"{make} {model}"),
+                        "width":     sdata.get("originalimage", {}).get("width", 800),
+                        "height":    sdata.get("originalimage", {}).get("height", 500),
+                        "title":     sdata.get("title", f"{make} {model}"),
                         "source":    "Wikipedia",
-                        "sourceUrl": data.get("content_urls", {}).get("desktop", {}).get("page", ""),
-                    }
+                        "sourceUrl": page_url,
+                    })
+
+                # Also fetch all images from the article via MediaWiki API
+                try:
+                    img_resp = await client.get(
+                        WIKI_API,
+                        params={
+                            "action": "query",
+                            "titles": hit["title"],
+                            "prop": "images",
+                            "imlimit": "50",
+                            "format": "json",
+                            "origin": "*",
+                        },
+                        timeout=8.0,
+                    )
+                    pages = img_resp.json().get("query", {}).get("pages", {})
+                    file_titles = []
+                    for p in pages.values():
+                        for img in p.get("images", []):
+                            ft = img["title"]
+                            # Only keep photo-like files, skip icons/logos/svgs
+                            lower = ft.lower()
+                            if any(lower.endswith(ext) for ext in (".jpg", ".jpeg", ".png", ".webp")):
+                                if not any(skip in lower for skip in ("logo", "icon", "flag", "map", "emblem", "seal", "coat_of_arms", "commons-logo", "wiki")):
+                                    file_titles.append(ft)
+
+                    if file_titles:
+                        infos = await _fetch_image_infos(client, file_titles[:20])
+                        for info in infos:
+                            if info["url"] not in seen_urls:
+                                seen_urls.add(info["url"])
+                                info["source"] = "Wikipedia"
+                                info["sourceUrl"] = page_url
+                                results.append(info)
+                except Exception:
+                    pass
+
+                if results:
+                    return results[:5]
         except Exception:
             continue
-    return None
+    return []
 
 
 # ── Car images endpoint ────────────────────────────────────────────────────────
@@ -258,25 +391,40 @@ async def get_car_images(
     year:  str = Query(""),
 ):
     """
-    Return up to 5 free images of the requested car from Wikimedia Commons.
-    Images are sorted by relevance (year match, name match, PNG bonus).
-    Falls back to the Wikipedia article lead image if Commons finds nothing.
-    No API key required.
+    Return up to 5 photos of the requested car.
+    Cascade: Unsplash → Wikipedia article images → Wikimedia Commons search.
     """
     year_prefix = f"{year} " if year else ""
 
-    # Multiple search queries — specific first, broader last
-    queries = [
-        f"{year_prefix}{make} {model}",
-        f"{make} {model}",
-        f"{make} {model} automobile",
-    ]
-
-    collected_titles: list[str] = []
-    seen_titles: set[str] = set()
-
     async with httpx.AsyncClient(follow_redirects=True) as client:
-        # Gather file titles from all queries (deduplicated)
+        # 1) Try Unsplash first (most likely to have nice photos)
+        unsplash_results = await _unsplash_search(client, make, model, year)
+        if unsplash_results:
+            # Trigger download tracking for displayed photos (Unsplash TOS)
+            download_tasks = [
+                _unsplash_trigger_download(client, img["downloadUrl"])
+                for img in unsplash_results
+                if img.get("downloadUrl")
+            ]
+            if download_tasks:
+                await asyncio.gather(*download_tasks)
+            return unsplash_results
+
+        # 2) Wikipedia article images (accurate for specific models)
+        wiki_imgs = await _wikipedia_article_images(client, make, model, year)
+        if wiki_imgs:
+            return wiki_imgs
+
+        # 3) Fallback: Wikimedia Commons broad search
+        queries = [
+            f"{year_prefix}{make} {model}",
+            f"{make} {model}",
+            f"{make} {model} automobile",
+        ]
+
+        collected_titles: list[str] = []
+        seen_titles: set[str] = set()
+
         search_tasks = [_commons_search(client, q) for q in queries]
         all_results  = await asyncio.gather(*search_tasks)
 
@@ -286,7 +434,6 @@ async def get_car_images(
                     seen_titles.add(t)
                     collected_titles.append(t)
 
-        # Batch-fetch imageinfo in chunks of 20 (API limit)
         all_infos: list[dict] = []
         chunk_tasks = [
             _fetch_image_infos(client, collected_titles[i : i + 20])
@@ -296,7 +443,6 @@ async def get_car_images(
         for chunk in chunks:
             all_infos.extend(chunk)
 
-        # Remove duplicates by URL
         seen_urls: set[str] = set()
         unique_infos: list[dict] = []
         for img in all_infos:
@@ -304,18 +450,11 @@ async def get_car_images(
                 seen_urls.add(img["url"])
                 unique_infos.append(img)
 
-        # Score and sort
         unique_infos.sort(
             key=lambda img: _relevance_score(img, make, model, year),
             reverse=True,
         )
         top = unique_infos[:5]
-
-        # If we found fewer than 1 image, try Wikipedia article as last resort
-        if not top:
-            wiki_img = await _wikipedia_article_image(client, make, model, year)
-            if wiki_img:
-                top = [wiki_img]
 
     return top
 

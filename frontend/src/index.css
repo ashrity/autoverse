@@ -9,6 +9,7 @@
 
 html {
   scroll-behavior: smooth;
+  color-scheme: dark;
 }
 
 body {
@@ -52,51 +53,48 @@ select option {
   color: #f1f5f9;
 }
 
-/* ── Sketchfab viewer iframe ── */
-.model-frame {
-  border: none;
-  width: 100%;
-  height: 100%;
-  border-radius: 12px;
-}
-
-/* ── Animated red underline for headings ── */
-.accent-underline {
-  position: relative;
-}
-.accent-underline::after {
-  content: '';
-  position: absolute;
-  bottom: -4px;
-  left: 0;
-  width: 40px;
-  height: 3px;
-  background: #e11d48;
-  border-radius: 2px;
-}
-
-/* ── Stat bar fill animation ── */
-@keyframes fillBar {
-  from { width: 0%; }
-  to   { width: var(--fill); }
-}
-.stat-bar-fill {
-  animation: fillBar 1s ease-out forwards;
-}
-
-/* ── Pulse glow for "no car selected" placeholder ── */
-@keyframes pulseGlow {
-  0%, 100% { opacity: 0.4; }
-  50%       { opacity: 0.8; }
-}
-.pulse-glow {
-  animation: pulseGlow 3s ease-in-out infinite;
-}
-
 /* ── Grid background overlay ── */
 .bg-grid {
   background-image:
     linear-gradient(rgba(255,255,255,.025) 1px, transparent 1px),
     linear-gradient(90deg, rgba(255,255,255,.025) 1px, transparent 1px);
   background-size: 40px 40px;
+}
+
+/* ── Soft accent glow behind the page header ── */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: 420px;
+  background: radial-gradient(ellipse 60% 100% at 50% 0%, rgba(225, 29, 72, 0.13), transparent 70%);
+  pointer-events: none;
+  z-index: 0;
+}
+#root { position: relative; z-index: 1; }
+
+input[type='search']::-webkit-search-cancel-button { display: none; }
+
+:focus-visible {
+  outline: 2px solid #e11d48;
+  outline-offset: 2px;
+}
+
+@layer components {
+  .section-title {
+    @apply text-[11px] font-bold uppercase tracking-widest text-slate-500;
+  }
+  .chip {
+    @apply inline-flex items-center gap-1.5 rounded-full border border-surface-border bg-surface-card px-3.5 py-1.5
+      text-sm text-slate-300 transition-colors hover:border-accent/60 hover:text-white;
+  }
+  .gallery-arrow {
+    @apply absolute top-1/2 -translate-y-1/2 z-10 w-9 h-9 rounded-full bg-black/60 backdrop-blur-sm border border-white/10
+      flex items-center justify-center text-white hover:bg-black/80 transition-colors;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
