@@ -21,3 +21,7 @@ Thumbs.db
 # Generated car database (built by scripts/build_data.py, also in CI)
 frontend/public/data/
 .cache/
+
+# Assistant Worker local files
+.dev.vars
+.wrangler/

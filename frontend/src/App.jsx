@@ -4,6 +4,7 @@ import Header from './components/Header'
 import Home from './components/Home'
 import MakeView from './components/MakeView'
 import CarView from './components/CarView'
+import Assistant from './components/Assistant'
 import { loadIndex, loadMake } from './lib/data'
 import { navigate, useRoute } from './lib/router'
 import { useRecent, useStored } from './lib/storage'
@@ -79,6 +80,7 @@ export default function App() {
     <div className="min-h-screen bg-surface-base bg-grid">
       <Header index={index} units={units} onUnitsChange={setUnits} showSearch={Boolean(route.makeId)} />
       <main>{page}</main>
+      <Assistant index={index} route={route} />
     </div>
   )
 }
